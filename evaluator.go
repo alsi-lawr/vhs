@@ -19,6 +19,16 @@ type EvaluatorOption func(*VHS)
 // Evaluate takes as input a tape string, an output writer, and an output file
 // and evaluates all the commands within the tape string and produces a GIF.
 func Evaluate(ctx context.Context, tape string, out io.Writer, opts ...EvaluatorOption) []error {
+	return evaluateWithCaptureMode(ctx, tape, out, captureModeLegacy, opts...)
+}
+
+func evaluateWithCaptureMode(
+	ctx context.Context,
+	tape string,
+	out io.Writer,
+	mode captureMode,
+	opts ...EvaluatorOption,
+) []error {
 	l := lexer.New(tape)
 	p := parser.New(l)
 
@@ -28,7 +38,7 @@ func Evaluate(ctx context.Context, tape string, out io.Writer, opts ...Evaluator
 		return []error{InvalidSyntaxError{errs}}
 	}
 
-	v := New()
+	v := newVHS(mode)
 	for _, cmd := range cmds {
 		if cmd.Type == token.SET && cmd.Options == shellSetting || cmd.Type == token.ENV {
 			err := Execute(cmd, &v)
@@ -49,6 +59,9 @@ func Evaluate(ctx context.Context, tape string, out io.Writer, opts ...Evaluator
 	// This is necessary because some SET commands modify the terminal.
 	err := v.Page.Wait(rod.Eval("() => window.term != undefined"))
 	if err != nil {
+		return []error{err}
+	}
+	if err := v.waitForCaptureRenderer(); err != nil {
 		return []error{err}
 	}
 

@@ -26,12 +26,12 @@ func randomPort() int {
 }
 
 // buildTtyCmd builds the ttyd exec.Command on the given port.
-func buildTtyCmd(ctx context.Context, port int, shell Shell, indexPath string) *exec.Cmd {
+func buildTtyCmd(ctx context.Context, port int, shell Shell, indexPath, renderer string) *exec.Cmd {
 	args := []string{ //nolint:prealloc
 		fmt.Sprintf("--port=%d", port),
 		"--interface", "127.0.0.1",
 		"--index", indexPath,
-		"-t", "rendererType=canvas",
+		"-t", "rendererType=" + renderer,
 		"-t", "disableResizeOverlay=true",
 		"-t", "enableSixel=true",
 		"-t", "customGlyphs=true",

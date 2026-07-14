@@ -8,7 +8,7 @@ import (
 )
 
 func TestBuildTtyCmdUsesPinnedIndex(t *testing.T) {
-	cmd := buildTtyCmd(t.Context(), 1976, Shell{Command: []string{"zsh", "--no-rcs"}}, "/capture/index.html")
+	cmd := buildTtyCmd(t.Context(), 1976, Shell{Command: []string{"zsh", "--no-rcs"}}, "/capture/index.html", "canvas")
 	want := []string{
 		"ttyd",
 		"--port=1976",

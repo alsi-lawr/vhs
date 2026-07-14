@@ -36,6 +36,7 @@ type VHS struct {
 	close          func() error
 	widthExplicit  bool
 	heightExplicit bool
+	captureMode    captureMode
 }
 
 // Options is the set of options for the setup.
@@ -127,12 +128,17 @@ func DefaultVHSOptions() Options {
 
 // New sets up ttyd and go-rod for recording frames.
 func New() VHS {
+	return newVHS(captureModeLegacy)
+}
+
+func newVHS(mode captureMode) VHS {
 	mu := &sync.Mutex{}
 	opts := DefaultVHSOptions()
 	return VHS{
-		Options:   &opts,
-		recording: true,
-		mutex:     mu,
+		Options:     &opts,
+		captureMode: mode,
+		recording:   true,
+		mutex:       mu,
 	}
 }
 
@@ -294,13 +300,17 @@ func (vhs *VHS) Start(ctx context.Context) error {
 		return fmt.Errorf("vhs is already started")
 	}
 
-	indexPath, err := writeTtydIndex(vhs.Options.Video.Input, legacyTtydIndex)
+	frontend, err := vhs.captureMode.frontend()
+	if err != nil {
+		return err
+	}
+	indexPath, err := writeTtydIndex(vhs.Options.Video.Input, frontend.index)
 	if err != nil {
 		return err
 	}
 
 	port := randomPort()
-	vhs.tty = buildTtyCmd(ctx, port, vhs.Options.Shell, indexPath)
+	vhs.tty = buildTtyCmd(ctx, port, vhs.Options.Shell, indexPath, frontend.renderer)
 	if err := vhs.tty.Start(); err != nil {
 		return fmt.Errorf("could not start tty: %w", err)
 	}
@@ -333,11 +343,11 @@ func (vhs *VHS) Start(ctx context.Context) error {
 func (vhs *VHS) Setup() error {
 	style := vhs.Options.Video.Style
 
-	// Find xterm.js canvases for the text and cursor layer for recording.
-	// These exist as soon as ttyd opens the terminal, so this doesn't need
-	// to wait for the viewport/font to be set below.
-	vhs.TextCanvas, _ = vhs.Page.Element("canvas.xterm-text-layer")
-	vhs.CursorCanvas, _ = vhs.Page.Element("canvas.xterm-cursor-layer")
+	if vhs.captureMode == captureModeLegacy {
+		// Find xterm.js canvases for the text and cursor layer for recording.
+		vhs.TextCanvas, _ = vhs.Page.Element("canvas.xterm-text-layer")
+		vhs.CursorCanvas, _ = vhs.Page.Element("canvas.xterm-cursor-layer")
+	}
 
 	// Apply options to the terminal
 	// By this point the setting commands have been executed, so the `opts` struct is up to date.
@@ -661,10 +671,16 @@ func (vhs *VHS) Record(ctx context.Context) <-chan error {
 	//nolint: mnd
 	go func() {
 		counter := 0
-		start := time.Now()
+		nextCapture := time.Now().Add(interval)
 		for {
+			wait := time.Until(nextCapture)
+			if wait < 0 {
+				wait = 0
+			}
+			timer := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				_ = vhs.terminate()
 
 				// Save total # of frames for offset calculation
@@ -674,46 +690,36 @@ func (vhs *VHS) Record(ctx context.Context) <-chan error {
 				close(ch)
 				return
 
-			case <-time.After(interval - time.Since(start)):
-				// record last attempt
-				start = time.Now()
+			case <-timer.C:
+				nextCapture = nextCapture.Add(interval)
 
-				if !vhs.recording {
+				if !vhs.isRecording() {
+					nextCapture = time.Now().Add(interval)
 					continue
 				}
 				if vhs.Page == nil {
 					continue
 				}
 
-				cursor, cursorErr := vhs.CursorCanvas.CanvasToImage("image/png", quality)
-				text, textErr := vhs.TextCanvas.CanvasToImage("image/png", quality)
-				if textErr != nil || cursorErr != nil {
-					ch <- fmt.Errorf("error: %v, %v", textErr, cursorErr)
+				text, cursor, err := vhs.captureFrame()
+				if err != nil {
+					ch <- err
 					continue
 				}
 
-				counter++
-				if err := os.WriteFile(
-					filepath.Join(vhs.Options.Video.Input, fmt.Sprintf(cursorFrameFormat, counter)),
-					cursor,
-					0o600,
-				); err != nil {
-					ch <- fmt.Errorf("error writing cursor frame: %w", err)
-					continue
-				}
-				if err := os.WriteFile(
-					filepath.Join(vhs.Options.Video.Input, fmt.Sprintf(textFrameFormat, counter)),
-					text,
-					0o600,
-				); err != nil {
-					ch <- fmt.Errorf("error writing text frame: %w", err)
-					continue
+				slots, scheduled := captureSlots(vhs.captureMode, nextCapture, time.Now(), interval)
+				nextCapture = scheduled
+				firstFrame := counter + 1
+				for range slots {
+					if err := vhs.writeCapturedFrame(counter+1, text, cursor); err != nil {
+						ch <- err
+						continue
+					}
+					counter++
 				}
 
 				// Capture current frame and disable frame capturing
-				if vhs.Options.Screenshot.frameCapture {
-					vhs.Options.Screenshot.makeScreenshot(counter)
-				}
+				vhs.captureScreenshotFrame(firstFrame)
 			}
 		}
 	}()
@@ -735,6 +741,22 @@ func (vhs *VHS) PauseRecording() {
 	defer vhs.mutex.Unlock()
 
 	vhs.recording = false
+}
+
+func (vhs *VHS) isRecording() bool {
+	vhs.mutex.Lock()
+	defer vhs.mutex.Unlock()
+
+	return vhs.recording
+}
+
+func (vhs *VHS) captureScreenshotFrame(frame int) {
+	vhs.mutex.Lock()
+	defer vhs.mutex.Unlock()
+
+	if vhs.Options.Screenshot.frameCapture {
+		vhs.Options.Screenshot.makeScreenshot(frame)
+	}
 }
 
 // ScreenshotNextFrame indicates to VHS that screenshot of next frame must be taken.
