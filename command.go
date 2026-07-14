@@ -344,8 +344,7 @@ func ExecuteShift(c parser.Command, v *VHS) error {
 
 // ExecuteHide is a CommandFunc that starts or stops the recording of the vhs.
 func ExecuteHide(_ parser.Command, v *VHS) error {
-	v.PauseRecording()
-	return nil
+	return v.PauseRecording()
 }
 
 // ExecuteRequire is a CommandFunc that checks if all the binaries mentioned in the
@@ -357,8 +356,7 @@ func ExecuteRequire(c parser.Command, _ *VHS) error {
 
 // ExecuteShow is a CommandFunc that resumes the recording of the vhs.
 func ExecuteShow(_ parser.Command, v *VHS) error {
-	v.ResumeRecording()
-	return nil
+	return v.ResumeRecording()
 }
 
 // ExecuteSleep sleeps for the desired time specified through the argument of

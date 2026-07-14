@@ -12,6 +12,7 @@ func TestCaptureModeFrontend(t *testing.T) {
 		index    []byte
 	}{
 		{mode: captureModeLegacy, renderer: "canvas", index: legacyTtydIndex},
+		{mode: captureModeRecord, renderer: "webgl", index: xterm6TtydIndex},
 		{mode: captureModeWebGL, renderer: "webgl", index: xterm6TtydIndex},
 	}
 	for _, test := range tests {

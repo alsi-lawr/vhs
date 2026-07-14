@@ -2,9 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 
 	"github.com/charmbracelet/vhs/lexer"
@@ -139,24 +139,16 @@ func evaluateWithCaptureMode(
 		_ = v.Cleanup()
 	}()
 
-	teardown := func() {
+	teardown := func() error {
 		// Stop recording frames.
 		cancel()
-		// Read from channel to ensure recorder is done.
-		<-ch
+		// Read from channel to ensure recorder is done and finalized.
+		return <-ch
 	}
-
-	// Log errors from the recording process.
-	go func() {
-		for err := range ch {
-			log.Print(err.Error())
-		}
-	}()
 
 	for _, cmd := range cmds[offset:] {
 		if ctx.Err() != nil {
-			teardown()
-			return []error{ctx.Err()}
+			return []error{errors.Join(ctx.Err(), teardown())}
 		}
 
 		// When changing the FontFamily, FontSize, LineHeight, Padding
@@ -179,8 +171,7 @@ func evaluateWithCaptureMode(
 		_, _ = fmt.Fprintln(out, Highlight(cmd, !v.recording || cmd.Type == token.SHOW || cmd.Type == token.HIDE || isSetting))
 		err := Execute(cmd, &v)
 		if err != nil {
-			teardown()
-			return []error{err}
+			return []error{errors.Join(err, teardown())}
 		}
 	}
 
@@ -196,7 +187,9 @@ func evaluateWithCaptureMode(
 		opt(&v)
 	}
 
-	teardown()
+	if err := teardown(); err != nil {
+		return []error{err}
+	}
 	if err := v.Render(ctx); err != nil {
 		return []error{err}
 	}

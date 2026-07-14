@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 )
@@ -15,8 +16,9 @@ type ScreenshotOptions struct {
 	// nextScreenshotPath holds the path of new screenshot.
 	nextScreenshotPath string
 
-	// screenshots represents a map holding screenshot path as key and frame as value.
-	screenshots map[string]int
+	// screenshots represents a map holding screenshot path and source frames.
+	screenshots map[string]screenshotSources
+	temporary   []string
 
 	// Input represents location of cursor and text frames png files.
 	input string
@@ -24,12 +26,17 @@ type ScreenshotOptions struct {
 	style *StyleOptions
 }
 
+type screenshotSources struct {
+	cursor string
+	text   string
+}
+
 // NewScreenshotOptions returns ScreenshotOptions by given input.
 func NewScreenshotOptions(input string, style *StyleOptions) ScreenshotOptions {
 	return ScreenshotOptions{
 		frameCapture:       false,
 		nextScreenshotPath: "",
-		screenshots:        make(map[string]int),
+		screenshots:        make(map[string]screenshotSources),
 		input:              input,
 		style:              style,
 	}
@@ -38,10 +45,28 @@ func NewScreenshotOptions(input string, style *StyleOptions) ScreenshotOptions {
 // makeScreenshot stores in screenshots map the target frame of the screenshot.
 // After storing frame it disables frame capture.
 func (opts *ScreenshotOptions) makeScreenshot(frame int) {
-	opts.screenshots[opts.nextScreenshotPath] = frame
+	opts.screenshots[opts.nextScreenshotPath] = screenshotSources{
+		cursor: filepath.Join(opts.input, fmt.Sprintf(cursorFrameFormat, frame)),
+		text:   filepath.Join(opts.input, fmt.Sprintf(textFrameFormat, frame)),
+	}
 
 	opts.frameCapture = false
 	opts.nextScreenshotPath = ""
+}
+
+func (opts *ScreenshotOptions) makeCompositeScreenshot(source string) {
+	opts.screenshots[opts.nextScreenshotPath] = screenshotSources{cursor: source, text: source}
+	opts.temporary = append(opts.temporary, source)
+
+	opts.frameCapture = false
+	opts.nextScreenshotPath = ""
+}
+
+func (opts *ScreenshotOptions) cleanupTemporarySources() {
+	for _, source := range opts.temporary {
+		_ = os.Remove(source)
+	}
+	opts.temporary = nil
 }
 
 // captureNextFrame prepares capture of next frame by given path.
@@ -54,11 +79,8 @@ func (opts *ScreenshotOptions) enableFrameCapture(path string) {
 func MakeScreenshots(ctx context.Context, opts ScreenshotOptions) []*exec.Cmd {
 	cmds := []*exec.Cmd{} //nolint:prealloc
 
-	for path, frame := range opts.screenshots {
-		cursorStream := filepath.Join(opts.input, fmt.Sprintf(cursorFrameFormat, frame))
-		textStream := filepath.Join(opts.input, fmt.Sprintf(textFrameFormat, frame))
-
-		args := opts.buildFFopts(path, textStream, cursorStream)
+	for path, sources := range opts.screenshots {
+		args := opts.buildFFopts(path, sources.text, sources.cursor)
 
 		cmds = append(cmds, exec.CommandContext(
 			ctx,

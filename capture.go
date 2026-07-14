@@ -4,8 +4,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +14,7 @@ type captureMode string
 
 const (
 	captureModeLegacy captureMode = "legacy"
+	captureModeRecord captureMode = "record"
 	captureModeWebGL  captureMode = "webgl"
 )
 
@@ -28,7 +27,7 @@ func (mode captureMode) frontend() (captureFrontend, error) {
 	switch mode {
 	case captureModeLegacy:
 		return captureFrontend{index: legacyTtydIndex, renderer: "canvas"}, nil
-	case captureModeWebGL:
+	case captureModeRecord, captureModeWebGL:
 		return captureFrontend{index: xterm6TtydIndex, renderer: "webgl"}, nil
 	default:
 		return captureFrontend{}, fmt.Errorf("unsupported capture mode %q", mode)
@@ -89,21 +88,7 @@ func (vhs *VHS) captureFrame() ([]byte, []byte, error) {
 }
 
 func (vhs *VHS) writeCapturedFrame(number int, text, cursor []byte) error {
-	if err := os.WriteFile(
-		filepath.Join(vhs.Options.Video.Input, fmt.Sprintf(cursorFrameFormat, number)),
-		cursor,
-		0o600,
-	); err != nil {
-		return fmt.Errorf("write cursor frame: %w", err)
-	}
-	if err := os.WriteFile(
-		filepath.Join(vhs.Options.Video.Input, fmt.Sprintf(textFrameFormat, number)),
-		text,
-		0o600,
-	); err != nil {
-		return fmt.Errorf("write text frame: %w", err)
-	}
-	return nil
+	return writeFramePair(vhs.Options.Video.Input, number, text, cursor)
 }
 
 func captureSlots(mode captureMode, nextCapture, now time.Time, interval time.Duration) (int, time.Time) {

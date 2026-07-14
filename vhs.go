@@ -37,6 +37,7 @@ type VHS struct {
 	widthExplicit  bool
 	heightExplicit bool
 	captureMode    captureMode
+	recorder       *browserRecorder
 }
 
 // Options is the set of options for the setup.
@@ -334,6 +335,13 @@ func (vhs *VHS) Start(ctx context.Context) error {
 		_ = vhs.tty.Process.Kill()
 		return nil
 	}
+	if vhs.captureMode == captureModeRecord {
+		vhs.recorder, err = newBrowserRecorder(page, vhs.Options.Video.Input)
+		if err != nil {
+			_ = vhs.close()
+			return err
+		}
+	}
 	vhs.started = true
 	return nil
 }
@@ -564,6 +572,8 @@ func (vhs *VHS) Cleanup() error {
 
 // Render starts rendering the individual frames into a video.
 func (vhs *VHS) Render(ctx context.Context) error {
+	defer vhs.Options.Screenshot.cleanupTemporarySources()
+
 	// Apply Loop Offset by modifying frame sequence
 	if err := vhs.ApplyLoopOffset(); err != nil {
 		return err
@@ -665,82 +675,137 @@ const quality = 1.0
 
 // Record begins the goroutine which captures images from the xterm.js canvases.
 func (vhs *VHS) Record(ctx context.Context) <-chan error {
-	ch := make(chan error)
-	interval := time.Second / time.Duration(vhs.Options.Video.Framerate)
-
-	//nolint: mnd
+	ch := make(chan error, 1)
 	go func() {
-		counter := 0
-		nextCapture := time.Now().Add(interval)
-		for {
-			wait := time.Until(nextCapture)
-			if wait < 0 {
-				wait = 0
-			}
-			timer := time.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				_ = vhs.terminate()
-
-				// Save total # of frames for offset calculation
-				vhs.totalFrames = counter
-
-				// Signal caller that we're done recording.
-				close(ch)
-				return
-
-			case <-timer.C:
-				nextCapture = nextCapture.Add(interval)
-
-				if !vhs.isRecording() {
-					nextCapture = time.Now().Add(interval)
-					continue
-				}
-				if vhs.Page == nil {
-					continue
-				}
-
-				text, cursor, err := vhs.captureFrame()
-				if err != nil {
-					ch <- err
-					continue
-				}
-
-				slots, scheduled := captureSlots(vhs.captureMode, nextCapture, time.Now(), interval)
-				nextCapture = scheduled
-				firstFrame := counter + 1
-				for range slots {
-					if err := vhs.writeCapturedFrame(counter+1, text, cursor); err != nil {
-						ch <- err
-						continue
-					}
-					counter++
-				}
-
-				// Capture current frame and disable frame capturing
-				vhs.captureScreenshotFrame(firstFrame)
-			}
+		defer close(ch)
+		if vhs.captureMode == captureModeRecord {
+			ch <- vhs.recordBrowser(ctx)
+			return
 		}
+		ch <- vhs.recordFrames(ctx)
 	}()
-
 	return ch
 }
 
+func (vhs *VHS) recordFrames(ctx context.Context) error {
+	interval := time.Second / time.Duration(vhs.Options.Video.Framerate)
+	counter := 0
+	nextCapture := time.Now().Add(interval)
+	defer func() {
+		vhs.totalFrames = counter
+		_ = vhs.terminate()
+	}()
+	for {
+		wait := time.Until(nextCapture)
+		if wait < 0 {
+			wait = 0
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+			nextCapture = nextCapture.Add(interval)
+			if !vhs.isRecording() {
+				nextCapture = time.Now().Add(interval)
+				continue
+			}
+			if vhs.Page == nil {
+				continue
+			}
+			text, cursor, err := vhs.captureFrame()
+			if err != nil {
+				return err
+			}
+			slots, scheduled := captureSlots(vhs.captureMode, nextCapture, time.Now(), interval)
+			nextCapture = scheduled
+			firstFrame := counter + 1
+			for range slots {
+				if err := vhs.writeCapturedFrame(counter+1, text, cursor); err != nil {
+					return err
+				}
+				counter++
+			}
+			if err := vhs.captureScreenshotFrame(firstFrame); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (vhs *VHS) recordBrowser(ctx context.Context) error {
+	interval := time.Second / time.Duration(vhs.Options.Video.Framerate)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	counter := 0
+	if vhs.isRecording() {
+		if err := vhs.recorder.start(vhs.Options.Video.Framerate); err != nil {
+			_ = vhs.terminate()
+			return err
+		}
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			if err := vhs.recorder.close(); err != nil {
+				_ = vhs.terminate()
+				return err
+			}
+			if err := vhs.recorder.expandFrames(vhs.Options.Video.Framerate, counter); err != nil {
+				_ = vhs.terminate()
+				return err
+			}
+			vhs.totalFrames = counter
+			_ = vhs.terminate()
+			return nil
+		case <-ticker.C:
+			if !vhs.isRecording() {
+				continue
+			}
+			if err := vhs.recorder.countFrame(); err != nil {
+				_ = vhs.terminate()
+				return err
+			}
+			counter++
+			if err := vhs.captureScreenshotFrame(counter); err != nil {
+				_ = vhs.terminate()
+				return err
+			}
+		}
+	}
+}
+
 // ResumeRecording indicates to VHS that the recording should be resumed.
-func (vhs *VHS) ResumeRecording() {
+func (vhs *VHS) ResumeRecording() error {
+	if vhs.isRecording() {
+		return nil
+	}
+	if vhs.captureMode == captureModeRecord {
+		if err := vhs.recorder.start(vhs.Options.Video.Framerate); err != nil {
+			return err
+		}
+	}
 	vhs.mutex.Lock()
 	defer vhs.mutex.Unlock()
 
 	vhs.recording = true
+	return nil
 }
 
 // PauseRecording indicates to VHS that the recording should be paused.
-func (vhs *VHS) PauseRecording() {
+func (vhs *VHS) PauseRecording() error {
 	vhs.mutex.Lock()
-	defer vhs.mutex.Unlock()
-
+	if !vhs.recording {
+		vhs.mutex.Unlock()
+		return nil
+	}
 	vhs.recording = false
+	vhs.mutex.Unlock()
+	if vhs.captureMode == captureModeRecord {
+		return vhs.recorder.stop()
+	}
+	return nil
 }
 
 func (vhs *VHS) isRecording() bool {
@@ -750,13 +815,27 @@ func (vhs *VHS) isRecording() bool {
 	return vhs.recording
 }
 
-func (vhs *VHS) captureScreenshotFrame(frame int) {
+func (vhs *VHS) captureScreenshotFrame(frame int) error {
 	vhs.mutex.Lock()
 	defer vhs.mutex.Unlock()
 
-	if vhs.Options.Screenshot.frameCapture {
-		vhs.Options.Screenshot.makeScreenshot(frame)
+	if !vhs.Options.Screenshot.frameCapture {
+		return nil
 	}
+	if vhs.captureMode != captureModeRecord {
+		vhs.Options.Screenshot.makeScreenshot(frame)
+		return nil
+	}
+	text, _, err := vhs.captureFrame()
+	if err != nil {
+		return err
+	}
+	source := filepath.Join(vhs.Options.Video.Input, fmt.Sprintf("screenshot-%05d.png", frame))
+	if err := os.WriteFile(source, text, 0o600); err != nil {
+		return fmt.Errorf("write composite screenshot frame: %w", err)
+	}
+	vhs.Options.Screenshot.makeCompositeScreenshot(source)
+	return nil
 }
 
 // ScreenshotNextFrame indicates to VHS that screenshot of next frame must be taken.
