@@ -18,6 +18,33 @@ const (
 	captureModeWebGL  captureMode = "webgl"
 )
 
+const captureModesDocumentationURL = "https://github.com/charmbracelet/vhs#capture-modes"
+
+func parseCaptureMode(value string) (captureMode, error) {
+	mode := captureMode(value)
+	if _, err := mode.frontend(); err != nil {
+		return "", fmt.Errorf("capture mode must be %q, %q, or %q, got %q",
+			captureModeLegacy,
+			captureModeRecord,
+			captureModeWebGL,
+			value,
+		)
+	}
+	return mode, nil
+}
+
+func captureModeHint(mode captureMode) string {
+	if mode != captureModeLegacy {
+		return ""
+	}
+	return fmt.Sprintf(
+		"Tip: try --capture-mode=%s or --capture-mode=%s. Learn more: %s",
+		captureModeRecord,
+		captureModeWebGL,
+		captureModesDocumentationURL,
+	)
+}
+
 type captureFrontend struct {
 	index    []byte
 	renderer string

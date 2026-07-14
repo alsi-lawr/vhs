@@ -34,11 +34,17 @@ type config struct {
 	AuthorizedKeysPath string `env:"AUTHORIZED_KEYS_PATH"`
 }
 
+var serveCaptureFlag string
+
 //nolint:wrapcheck
 var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Start the VHS SSH server",
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		captureMode, err := parseCaptureMode(serveCaptureFlag)
+		if err != nil {
+			return err
+		}
 		var cfg config
 		if err := env.ParseWithOptions(&cfg, env.Options{
 			Prefix: "VHS_",
@@ -93,7 +99,7 @@ var serveCmd = &cobra.Command{
 						rand := rand.Int63n(maxNumber)
 						tempFile := filepath.Join(os.TempDir(), fmt.Sprintf("vhs-%d", rand))
 						defer func() { _ = os.Remove(tempFile) }()
-						errs := Evaluate(s.Context(), b.String(), s.Stderr(), func(v *VHS) {
+						errs := evaluateWithCaptureMode(s.Context(), b.String(), s.Stderr(), captureMode, func(v *VHS) {
 							var gifOutput, mp4Output, webmOutput, webpOutput string
 							switch {
 							case v.Options.Video.Output.MP4 != "":
@@ -135,6 +141,9 @@ var serveCmd = &cobra.Command{
 
 		// listen
 		log.Printf("Starting SSH server on %s", addr)
+		if hint := captureModeHint(captureMode); hint != "" {
+			log.Println(FaintStyle.Render(hint))
+		}
 		ls, err := net.Listen("tcp", addr)
 		if err != nil {
 			return fmt.Errorf("failed to listen on %s: %w", addr, err)
@@ -166,4 +175,13 @@ var serveCmd = &cobra.Command{
 		// wait for serve to finish
 		return <-sch
 	},
+}
+
+func init() {
+	serveCmd.Flags().StringVar(
+		&serveCaptureFlag,
+		"capture-mode",
+		string(captureModeLegacy),
+		"capture mode for incoming tapes: legacy, record, or webgl",
+	)
 }

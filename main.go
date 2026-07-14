@@ -37,6 +37,7 @@ var (
 
 	publishFlag bool
 	outputs     *[]string
+	captureFlag string
 
 	quietFlag bool
 
@@ -54,7 +55,11 @@ var (
 			}
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			err := ensureDependencies()
+			captureMode, err := parseCaptureMode(captureFlag)
+			if err != nil {
+				return err
+			}
+			err = ensureDependencies()
 			if err != nil {
 				return err
 			}
@@ -94,7 +99,7 @@ var (
 			if quietFlag {
 				out = io.Discard
 			}
-			errs := Evaluate(cmd.Context(), string(input), out, func(v *VHS) {
+			errs := evaluateWithCaptureMode(cmd.Context(), string(input), out, captureMode, func(v *VHS) {
 				// Output is being overridden, prevent all outputs
 				if len(*outputs) <= 0 {
 					publishFile = v.Options.Video.Output.GIF
@@ -124,6 +129,9 @@ var (
 			if len(errs) > 0 {
 				printErrors(os.Stderr, string(input), errs)
 				return errors.New("recording failed")
+			}
+			if hint := captureModeHint(captureMode); hint != "" {
+				log.Println(FaintStyle.Render(hint))
 			}
 
 			if (publishFlag || publishEnv == "true") && publishFile != "" {
@@ -261,6 +269,7 @@ func main() {
 
 func init() {
 	rootCmd.Flags().BoolVarP(&publishFlag, "publish", "p", false, "publish your GIF to vhs.charm.sh and get a shareable URL")
+	rootCmd.Flags().StringVar(&captureFlag, "capture-mode", string(captureModeLegacy), "capture mode: legacy, record, or webgl")
 	rootCmd.PersistentFlags().BoolVarP(&quietFlag, "quiet", "q", false, "quiet do not log messages. If publish flag is provided, it will log shareable URL")
 
 	outputs = rootCmd.Flags().StringSliceP("output", "o", []string{}, "file name(s) of video output")
