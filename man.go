@@ -58,6 +58,16 @@ The following is a list of all possible commands in VHS:
 	manOutput = `The Output command instructs VHS where to save the output of the recording.
 File names with the extension %.gif%, %.webm%, %.webp%, %.mp4% will have the respective file types.
 `
+	manCaptureModes = `VHS supports three browser capture modes selected with %--capture-mode%:
+
+* %legacy% is the default. It uses pinned xterm.js 5.4 canvas layers for compatibility.
+* %record% uses xterm.js 6 and continuously records one composed WebGL canvas with MediaRecorder.
+* %webgl% uses xterm.js 6 and captures the composed WebGL canvas as lossless PNG frames.
+
+All modes support the same commands, styles, screenshots, frame export, and output formats.
+The newer modes fail rather than silently falling back when WebGL2 or browser recording support is unavailable.
+See <https://github.com/charmbracelet/vhs#capture-modes> for details.
+`
 
 	manSettings = `The Set command allows VHS to adjust settings in the terminal, such as fonts, dimensions, and themes.
 
@@ -116,6 +126,7 @@ var manCmd = &cobra.Command{
 		manPage = manPage.
 			WithLongDescription(sanitizeSpecial(manDescription)).
 			WithSection("Output", sanitizeSpecial(manOutput)).
+			WithSection("Capture Modes", sanitizeSpecial(manCaptureModes)).
 			WithSection("Settings", sanitizeSpecial(manSettings)).
 			WithSection("Bugs", sanitizeSpecial(manBugs)).
 			WithSection("Author", sanitizeSpecial(manAuthor)).
@@ -131,6 +142,7 @@ func markdownManual() string {
 	return fmt.Sprint(
 		"# MANUAL\n", sanitizeMarkdown(manDescription),
 		"# OUTPUT\n", sanitizeMarkdown(manOutput),
+		"# CAPTURE MODES\n", sanitizeMarkdown(manCaptureModes),
 		"# SETTING\n", sanitizeMarkdown(manSettings),
 		"# BUGS\n", manBugs,
 		"\n# AUTHOR\n", manAuthor,

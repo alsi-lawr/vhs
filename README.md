@@ -72,10 +72,27 @@ the `Output`) in the directory.
 
 For more examples see the [`examples/`](https://github.com/charmbracelet/vhs/tree/main/examples) directory.
 
+## Capture Modes
+
+VHS supports three browser capture approaches. The default remains `legacy` for compatibility:
+
+- `legacy` uses the pinned ttyd 1.7.7 frontend with xterm.js 5.4 and captures its separate canvas layers.
+- `record` uses xterm.js 6 and records one composed WebGL canvas with the browser's `MediaRecorder` API. It avoids encoding a PNG in the browser for every frame.
+- `webgl` uses the same xterm.js 6 composite but captures lossless PNG frames directly.
+
+Opt into a newer mode for a local tape or a self-hosted VHS server:
+
+```sh
+vhs --capture-mode=record demo.tape
+vhs serve --capture-mode=record
+```
+
+All modes support the same tape commands, styles, screenshots, frame export, and GIF, WebP, MP4, and WebM outputs. The newer modes require WebGL2; `record` also requires browser WebM recording support. VHS reports an error rather than silently changing capture modes when those capabilities are unavailable.
+
 ## Installation
 
 > [!NOTE]
-> VHS requires [`ttyd`](https://github.com/tsl0922/ttyd) and [`ffmpeg`](https://ffmpeg.org) to be installed and available on your `PATH`.
+> VHS requires [`ttyd`](https://github.com/tsl0922/ttyd) 1.7.7 or newer and [`ffmpeg`](https://ffmpeg.org) to be installed and available on your `PATH`.
 
 Use a package manager:
 
