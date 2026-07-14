@@ -46,14 +46,15 @@ index 9057727..963b22a 100644
 +};
 diff --git a/html/src/components/terminal/xterm/capture.ts b/html/src/components/terminal/xterm/capture.ts
 new file mode 100644
-index 0000000..a603371
+index 0000000..4cbb026
 --- /dev/null
 +++ b/html/src/components/terminal/xterm/capture.ts
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,253 @@
 +import type { Terminal } from '@xterm/xterm';
 +
 +const recordingMimeTypes = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'] as const;
 +const recordingTimesliceMilliseconds = 1000;
++const recordingStartTimeoutMilliseconds = 5000;
 +const minimumVideoBitsPerSecond = 20_000_000;
 +const maximumVideoBitsPerSecond = 100_000_000;
 +const bitsPerPixel = 2;
@@ -71,6 +72,8 @@ index 0000000..a603371
 +    readonly recorder: MediaRecorder;
 +    readonly stream: MediaStream;
 +    readonly stopped: Promise<void>;
++    frameTimer: number | undefined;
++    readonly track: CanvasCaptureMediaStreamTrack;
 +    pendingChunks: Promise<void>;
 +};
 +
@@ -112,7 +115,6 @@ index 0000000..a603371
 +    private readonly context: CanvasRenderingContext2D;
 +    private statusValue: CaptureStatus = { kind: 'ready' };
 +    private recording: RecordingState = { kind: 'idle' };
-+    private animationFrame: number | undefined;
 +
 +    constructor(private readonly terminal: Terminal) {
 +        const context = this.canvas.getContext('2d', { alpha: false });
@@ -120,6 +122,14 @@ index 0000000..a603371
 +            throw new Error('Chromium could not create the composite canvas');
 +        }
 +        this.context = context;
++        terminal.onRender(() => {
++            try {
++                this.drawFrame();
++            } catch (error) {
++                this.fail(error instanceof Error ? error.message : String(error));
++            }
++        });
++        terminal.refresh(0, terminal.rows - 1);
 +    }
 +
 +    public status(): CaptureStatus {
@@ -133,11 +143,26 @@ index 0000000..a603371
 +
 +    public captureFrame(): string {
 +        this.requireReady();
-+        this.drawFrame();
 +        return this.canvas.toDataURL('image/png');
 +    }
 +
-+    public startRecording(framerate: number, segment: number): string {
++    public synchronize(): Promise<void> {
++        this.requireReady();
++        return new Promise((resolve, reject) => {
++            const rendered = this.terminal.onRender(() => {
++                rendered.dispose();
++                try {
++                    this.drawFrame();
++                    resolve();
++                } catch (error) {
++                    reject(error instanceof Error ? error : new Error(String(error)));
++                }
++            });
++            this.terminal.refresh(0, this.terminal.rows - 1);
++        });
++    }
++
++    public async startRecording(framerate: number, segment: number): Promise<string> {
 +        this.requireReady();
 +        if (!Number.isInteger(framerate) || framerate <= 0) {
 +            throw new Error(`invalid recording framerate: ${framerate}`);
@@ -152,16 +177,42 @@ index 0000000..a603371
 +        if (writeChunk === undefined) {
 +            throw new Error('the VHS recording bridge is unavailable');
 +        }
++        await this.synchronize();
 +
-+        this.drawFrame();
-+        this.startCompositor();
-+        const stream = this.canvas.captureStream(framerate);
++        const stream = this.canvas.captureStream(0);
++        const track = stream.getVideoTracks()[0];
++        if (!(track instanceof CanvasCaptureMediaStreamTrack)) {
++            for (const streamTrack of stream.getTracks()) streamTrack.stop();
++            throw new Error('Chromium did not create a manual canvas capture track');
++        }
 +        const mimeType = recordingMimeType();
 +        const videoBitsPerSecond = Math.min(
 +            maximumVideoBitsPerSecond,
 +            Math.max(minimumVideoBitsPerSecond, this.canvas.width * this.canvas.height * framerate * bitsPerPixel)
 +        );
 +        const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond });
++        const started = new Promise<void>((resolve, reject) => {
++            const timeout = window.setTimeout(
++                () => reject(new Error('MediaRecorder did not start within five seconds')),
++                recordingStartTimeoutMilliseconds
++            );
++            recorder.addEventListener(
++                'start',
++                () => {
++                    window.clearTimeout(timeout);
++                    resolve();
++                },
++                { once: true }
++            );
++            recorder.addEventListener(
++                'error',
++                () => {
++                    window.clearTimeout(timeout);
++                    reject(new Error('MediaRecorder failed to start capturing the terminal'));
++                },
++                { once: true }
++            );
++        });
 +        const stopped = new Promise<void>((resolve, reject) => {
 +            recorder.addEventListener('stop', () => resolve(), { once: true });
 +            recorder.addEventListener(
@@ -175,6 +226,8 @@ index 0000000..a603371
 +            recorder,
 +            stream,
 +            stopped,
++            frameTimer: undefined,
++            track,
 +            pendingChunks: Promise.resolve(),
 +        };
 +        recorder.addEventListener('dataavailable', event => {
@@ -184,8 +237,11 @@ index 0000000..a603371
 +                await writeChunk({ segment, data });
 +            });
 +        });
-+        recorder.start(recordingTimesliceMilliseconds);
 +        this.recording = session;
++        recorder.start(recordingTimesliceMilliseconds);
++        this.requestRecordingFrame(track);
++        await started;
++        session.frameTimer = window.setInterval(() => this.requestRecordingFrame(track), 1000 / framerate);
 +        return mimeType;
 +    }
 +
@@ -193,12 +249,13 @@ index 0000000..a603371
 +        const session = this.recording;
 +        if (session.kind === 'idle') return;
 +
++        if (session.frameTimer !== undefined) window.clearInterval(session.frameTimer);
++        this.requestRecordingFrame(session.track);
 +        session.recorder.stop();
 +        await session.stopped;
 +        await session.pendingChunks;
 +        for (const track of session.stream.getTracks()) track.stop();
 +        this.recording = { kind: 'idle' };
-+        this.stopCompositor();
 +    }
 +
 +    private requireReady(): void {
@@ -207,19 +264,10 @@ index 0000000..a603371
 +        }
 +    }
 +
-+    private startCompositor(): void {
-+        if (this.animationFrame !== undefined) return;
-+        const render = () => {
-+            this.drawFrame();
-+            this.animationFrame = window.requestAnimationFrame(render);
-+        };
-+        this.animationFrame = window.requestAnimationFrame(render);
-+    }
-+
-+    private stopCompositor(): void {
-+        if (this.animationFrame === undefined) return;
-+        window.cancelAnimationFrame(this.animationFrame);
-+        this.animationFrame = undefined;
++    private requestRecordingFrame(track: CanvasCaptureMediaStreamTrack): void {
++        const pixel = this.context.getImageData(0, 0, 1, 1);
++        this.context.putImageData(pixel, 0, 0);
++        track.requestFrame();
 +    }
 +
 +    private drawFrame(): void {

@@ -27,7 +27,7 @@ Expected SHA-256 checksums:
 
 ```text
 dea8c4fd372afc6984abe3857438421cc2ef3eb37a5ac5306a9080b5403a2140  ttyd-1.7.7-xterm5.html
-bbf7a9de3ea0f8cd6f70161dd784412e7cbf86db0f508335bb2635a1f807b69f  ttyd-1.7.7-xterm6.html
+0c73445619ebbd16196358d62fb8e7863c95f73db0acf802880dbcd849facfbb  ttyd-1.7.7-xterm6.html
 ```
 
-The xterm.js 6 frontend is 3,941 bytes larger than the legacy inline build. No additional runtime package is introduced into VHS.
+The xterm.js 6 frontend is 4,822 bytes larger than the legacy inline build. No additional runtime package is introduced into VHS.

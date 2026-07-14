@@ -6,8 +6,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/go-rod/rod"
 )
 
 func TestCaptureModeIntegration(t *testing.T) {
@@ -76,5 +79,54 @@ Sleep 300ms
 	}
 	if len(textFrames) == 0 || len(textFrames) != len(cursorFrames) {
 		t.Fatalf("mismatched frame streams: text=%d cursor=%d", len(textFrames), len(cursorFrames))
+	}
+}
+
+func TestWebGLCaptureBudget(t *testing.T) {
+	if os.Getenv("VHS_CAPTURE_BENCHMARK") == "" {
+		t.Skip("set VHS_CAPTURE_BENCHMARK to run the browser capture budget test")
+	}
+	vhs := newVHS(captureModeWebGL)
+	if err := vhs.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = vhs.terminate()
+		_ = vhs.Cleanup()
+	}()
+	if err := vhs.Page.Wait(rod.Eval("() => window.term != undefined")); err != nil {
+		t.Fatal(err)
+	}
+	if err := vhs.waitForCaptureRenderer(); err != nil {
+		t.Fatal(err)
+	}
+	if err := vhs.Setup(); err != nil {
+		t.Fatal(err)
+	}
+
+	const attempts = 100
+	budget := time.Second / time.Duration(vhs.Options.Video.Framerate)
+	durations := make([]time.Duration, 0, attempts)
+	overBudget := 0
+	for frame := 1; frame <= attempts; frame++ {
+		started := time.Now()
+		text, cursor, err := vhs.captureFrame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := vhs.writeCapturedFrame(frame, text, cursor); err != nil {
+			t.Fatal(err)
+		}
+		duration := time.Since(started)
+		durations = append(durations, duration)
+		if duration > budget {
+			overBudget++
+		}
+	}
+	slices.Sort(durations)
+	p95 := durations[94]
+	t.Logf("budget=%s over=%d/%d p95=%s max=%s", budget, overBudget, attempts, p95, durations[len(durations)-1])
+	if overBudget > 1 {
+		t.Fatalf("%d%% of WebGL captures exceeded the 50 fps frame budget", overBudget)
 	}
 }
