@@ -221,6 +221,14 @@ func (vhs *VHS) Cleanup() error {
 
 // Render starts rendering the individual frames into a video.
 func (vhs *VHS) Render() error {
+	if err := repairTransientBlankFrames(
+		vhs.Options.Video.Input,
+		vhs.totalFrames,
+		vhs.Options.Video.Framerate,
+	); err != nil {
+		return err
+	}
+
 	// Apply Loop Offset by modifying frame sequence
 	if err := vhs.ApplyLoopOffset(); err != nil {
 		return err
