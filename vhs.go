@@ -294,8 +294,13 @@ func (vhs *VHS) Start(ctx context.Context) error {
 		return fmt.Errorf("vhs is already started")
 	}
 
+	indexPath, err := writeTtydIndex(vhs.Options.Video.Input, legacyTtydIndex)
+	if err != nil {
+		return err
+	}
+
 	port := randomPort()
-	vhs.tty = buildTtyCmd(ctx, port, vhs.Options.Shell)
+	vhs.tty = buildTtyCmd(ctx, port, vhs.Options.Shell, indexPath)
 	if err := vhs.tty.Start(); err != nil {
 		return fmt.Errorf("could not start tty: %w", err)
 	}

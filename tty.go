@@ -15,6 +15,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 // randomPort returns a random port number that is not in use.
@@ -25,10 +26,11 @@ func randomPort() int {
 }
 
 // buildTtyCmd builds the ttyd exec.Command on the given port.
-func buildTtyCmd(ctx context.Context, port int, shell Shell) *exec.Cmd {
+func buildTtyCmd(ctx context.Context, port int, shell Shell, indexPath string) *exec.Cmd {
 	args := []string{ //nolint:prealloc
 		fmt.Sprintf("--port=%d", port),
 		"--interface", "127.0.0.1",
+		"--index", indexPath,
 		"-t", "rendererType=canvas",
 		"-t", "disableResizeOverlay=true",
 		"-t", "enableSixel=true",
@@ -44,4 +46,12 @@ func buildTtyCmd(ctx context.Context, port int, shell Shell) *exec.Cmd {
 		cmd.Env = append(shell.Env, os.Environ()...)
 	}
 	return cmd
+}
+
+func writeTtydIndex(input string, index []byte) (string, error) {
+	indexPath := filepath.Join(input, "index.html")
+	if err := os.WriteFile(indexPath, index, 0o600); err != nil {
+		return "", fmt.Errorf("write ttyd index: %w", err)
+	}
+	return indexPath, nil
 }
